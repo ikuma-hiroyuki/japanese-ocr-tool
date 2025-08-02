@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 from dotenv import load_dotenv
-from ocr_processor import OCRProcessor
+from core import OCRProcessor
 
 
 def validate_environment():
@@ -64,8 +64,8 @@ Examples:
     parser.add_argument(
         "-O", "--orientation",
         choices=["horizontal", "vertical", "h", "v"],
-        default="horizontal",
-        help="Text orientation: horizontal/h or vertical/v (default: horizontal)"
+        default="vertical",
+        help="Text orientation: horizontal/h or vertical/v (default: vertical)"
     )
     
     parser.add_argument(
@@ -159,5 +159,27 @@ def main():
         sys.exit(1)
 
 
+def main_gui():
+    """Main entry point for GUI mode."""
+    import gui
+    gui.main()
+
+
 if __name__ == "__main__":
-    main()
+    # Check if running in GUI mode
+    if len(sys.argv) > 1 and sys.argv[1] == "--gui":
+        main_gui()
+    elif len(sys.argv) == 1:
+        # No arguments - show help and suggest GUI
+        print("日本語OCRツール")
+        print("\nGUIモードで起動するには:")
+        print("  python main.py --gui")
+        print("\nCLIモードで使用するには:")
+        print("  python main.py <PDFファイル> [オプション]")
+        print("\n詳細なヘルプを表示:")
+        print("  python main.py -h")
+    else:
+        # CLI mode
+        main()
+
+

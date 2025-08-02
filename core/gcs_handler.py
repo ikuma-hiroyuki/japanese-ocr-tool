@@ -4,7 +4,7 @@ Google Cloud Storage handler for PDF upload and management.
 import os
 import uuid
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Callable
 from google.cloud import storage
 from google.cloud.exceptions import GoogleCloudError
 
@@ -57,13 +57,21 @@ class GCSHandler:
         except GoogleCloudError as e:
             raise GoogleCloudError(f"Failed to upload PDF: {e}")
             
-    def delete_pdf(self, gcs_uri: str) -> None:
+    def delete_pdf(self, gcs_uri: str, progress_callback: Optional[Callable[[str], None]] = None) -> None:
         """
         Delete PDF from Google Cloud Storage.
         
         Args:
             gcs_uri: GCS URI of the file to delete
+            progress_callback: Callback function for progress updates
         """
+        def log(message: str):
+            """Log message to callback or print."""
+            if progress_callback:
+                progress_callback(message)
+            else:
+                print(message)
+        
         # Extract blob name from URI
         if gcs_uri.startswith(f"gs://{self.bucket_name}/"):
             blob_name = gcs_uri.replace(f"gs://{self.bucket_name}/", "")
@@ -73,9 +81,9 @@ class GCSHandler:
         try:
             blob = self.bucket.blob(blob_name)
             blob.delete()
-            print(f"Deleted: {gcs_uri}")
+            log(f"PDFファイルを削除: {gcs_uri}")
         except GoogleCloudError as e:
-            print(f"Warning: Failed to delete {gcs_uri}: {e}")
+            log(f"警告: 削除に失敗 {gcs_uri}: {e}")
             
     def download_json(self, gcs_output_uri: str, local_path: str) -> None:
         """

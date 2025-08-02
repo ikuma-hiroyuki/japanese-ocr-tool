@@ -5,10 +5,10 @@ import json
 import time
 import uuid
 from pathlib import Path
-from typing import List, Optional, Tuple, Dict
+from typing import List, Optional, Tuple, Dict, Callable
 from google.cloud import vision
 from google.cloud import storage
-from gcs_handler import GCSHandler
+from .gcs_handler import GCSHandler
 
 
 class OCRProcessor:
@@ -31,7 +31,8 @@ class OCRProcessor:
         language: str = "ja",
         orientation: str = "horizontal",
         pages: Optional[str] = None,
-        test_mode: bool = False
+        test_mode: bool = False,
+        progress_callback: Optional[Callable[[str], None]] = None
     ) -> Dict[str, str]:
         """
         Process PDF file with OCR.
@@ -43,12 +44,20 @@ class OCRProcessor:
             orientation: Text orientation (horizontal/vertical)
             pages: Page range to process (e.g., "1-5", "1,3,5", None for all)
             test_mode: If True, process only first 3 pages
+            progress_callback: Callback function for progress updates
             
         Returns:
             Dictionary with output file paths
         """
+        def log(message: str):
+            """Log message to callback or print."""
+            if progress_callback:
+                progress_callback(message)
+            else:
+                print(message)
+        
         # Upload PDF to GCS
-        print(f"Uploading PDF to Cloud Storage...")
+        log(f"PDFをCloud Storageにアップロード中...")
         gcs_uri = self.gcs_handler.upload_pdf(pdf_path)
         
         try:
@@ -91,38 +100,41 @@ class OCRProcessor:
             )
             
             # Process OCR using async batch annotate
-            print(f"Processing OCR (language: {language}, orientation: {orientation})...")
+            log(f"OCR処理を実行中 (言語: {language}, 方向: {orientation})...")
             operation = self.vision_client.async_batch_annotate_files(
                 requests=[async_request]
             )
             
             # Wait for the operation to complete
-            print("Waiting for OCR operation to complete...")
+            log("OCR操作の完了を待機中...")
             result = operation.result(timeout=420)
             
             # Download and process results
-            print("Downloading OCR results...")
+            log("OCR結果をダウンロード中...")
             extracted_text = self._download_and_process_results(
-                gcs_destination_uri, orientation, pages, test_mode
+                gcs_destination_uri, orientation, pages, test_mode, progress_callback
             )
             
             # Save outputs
+            log("出力ファイルを保存中...")
             output_files = self._save_outputs(
-                pdf_path, extracted_text, output_format
+                pdf_path, extracted_text, output_format, progress_callback
             )
             
             # Clean up OCR results from GCS
-            self._cleanup_ocr_results(gcs_destination_uri)
+            log("OCR結果ファイルを削除中...")
+            self._cleanup_ocr_results(gcs_destination_uri, progress_callback)
             
             return output_files
             
         finally:
             # Clean up uploaded PDF from GCS
-            self.gcs_handler.delete_pdf(gcs_uri)
+            log("アップロードしたPDFファイルを削除中...")
+            self.gcs_handler.delete_pdf(gcs_uri, progress_callback)
     
     def _parse_pages(self, pages: Optional[str], test_mode: bool) -> Optional[List[int]]:
         """
-        Parse page specification string.
+        Parse page specification string with validation.
         
         Args:
             pages: Page spec (e.g., "1-5", "1,3,5", None for all)
@@ -130,6 +142,9 @@ class OCRProcessor:
             
         Returns:
             List of page numbers (1-indexed) or None for all pages
+            
+        Raises:
+            ValueError: If page specification is invalid
         """
         if test_mode:
             return [1, 2, 3]
@@ -139,17 +154,45 @@ class OCRProcessor:
             
         page_list = []
         
-        # Handle comma-separated list
-        if "," in pages:
-            for p in pages.split(","):
-                page_list.append(int(p.strip()))
-        # Handle range
-        elif "-" in pages:
-            start, end = pages.split("-")
-            page_list.extend(range(int(start), int(end) + 1))
-        # Single page
-        else:
-            page_list.append(int(pages))
+        try:
+            # Handle comma-separated list
+            if "," in pages:
+                for p in pages.split(","):
+                    page_num = int(p.strip())
+                    if page_num <= 0:
+                        raise ValueError(f"ページ番号は1以上の整数を指定してください: {page_num}")
+                    if page_num > 2000:
+                        raise ValueError(f"ページ番号は2000以下を指定してください: {page_num}")
+                    page_list.append(page_num)
+            # Handle range
+            elif "-" in pages:
+                parts = pages.split("-")
+                if len(parts) != 2:
+                    raise ValueError("ページ範囲の形式が正しくありません。例: 1-5")
+                    
+                start, end = int(parts[0].strip()), int(parts[1].strip())
+                
+                if start <= 0 or end <= 0:
+                    raise ValueError("ページ番号は1以上の整数を指定してください")
+                if start > end:
+                    raise ValueError(f"開始ページ({start})は終了ページ({end})以下にしてください")
+                if end > 2000:
+                    raise ValueError("最大2000ページまで処理可能です")
+                    
+                page_list.extend(range(start, end + 1))
+            # Single page
+            else:
+                page_num = int(pages.strip())
+                if page_num <= 0:
+                    raise ValueError(f"ページ番号は1以上の整数を指定してください: {page_num}")
+                if page_num > 2000:
+                    raise ValueError(f"ページ番号は2000以下を指定してください: {page_num}")
+                page_list.append(page_num)
+                
+        except ValueError as e:
+            if "invalid literal" in str(e):
+                raise ValueError(f"ページ番号は整数で指定してください: {pages}")
+            raise
             
         return page_list
     
@@ -175,20 +218,29 @@ class OCRProcessor:
         gcs_destination_uri: str,
         orientation: str,
         pages: Optional[str] = None,
-        test_mode: bool = False
+        test_mode: bool = False,
+        progress_callback: Optional[Callable[[str], None]] = None
     ) -> List[Tuple[int, str]]:
         """
         Download and process OCR results from GCS.
         
         Args:
             gcs_destination_uri: GCS URI where results are stored
-            orientation: Text orientation (horizontal/vertical)
-            pages: Page specification
-            test_mode: If True, process only first 3 pages
+        orientation: Text orientation (horizontal/vertical)
+        pages: Page specification
+        test_mode: If True, process only first 3 pages
+        progress_callback: Callback function for progress updates
             
         Returns:
             List of (page_number, text) tuples
         """
+        def log(message: str):
+            """Log message to callback or print."""
+            if progress_callback:
+                progress_callback(message)
+            else:
+                print(message)
+        
         storage_client = storage.Client()
         
         # Parse GCS URI
@@ -206,10 +258,14 @@ class OCRProcessor:
         page_list = self._parse_pages(pages, test_mode)
         
         extracted_pages = []
+        total_blobs = len([blob for blob in blobs if blob.name.endswith('.json')])
+        processed_count = 0
         
         # Process each output file
         for blob in blobs:
             if blob.name.endswith('.json'):
+                processed_count += 1
+                log(f"ページ処理中: {processed_count}/{total_blobs}")
                 # Extract page number from filename (e.g., output-1-to-1.json)
                 try:
                     # The filename format is output-X-to-Y.json where X and Y are page numbers
@@ -234,7 +290,7 @@ class OCRProcessor:
                             continue
                             
                         if 'error' in response:
-                            print(f"Error on page {page_num}: {response['error']['message']}")
+                            log(f"ページ {page_num} でエラー: {response['error']['message']}")
                             extracted_pages.append((page_num, f"Error: {response['error']['message']}"))
                         elif 'fullTextAnnotation' in response:
                             text = response['fullTextAnnotation']['text']
@@ -252,13 +308,21 @@ class OCRProcessor:
         
         return extracted_pages
     
-    def _cleanup_ocr_results(self, gcs_destination_uri: str) -> None:
+    def _cleanup_ocr_results(self, gcs_destination_uri: str, progress_callback: Optional[Callable[[str], None]] = None) -> None:
         """
         Clean up OCR result files from GCS.
         
         Args:
             gcs_destination_uri: GCS URI where results are stored
+            progress_callback: Callback function for progress updates
         """
+        def log(message: str):
+            """Log message to callback or print."""
+            if progress_callback:
+                progress_callback(message)
+            else:
+                print(message)
+        
         storage_client = storage.Client()
         
         # Parse GCS URI
@@ -272,19 +336,24 @@ class OCRProcessor:
         bucket = storage_client.bucket(bucket_name)
         blobs = list(bucket.list_blobs(prefix=prefix))
         
+        total_blobs = len(blobs)
+        deleted_count = 0
+        
         # Delete all blobs with the prefix
         for blob in blobs:
             try:
                 blob.delete()
-                print(f"Deleted OCR result: {blob.name}")
+                deleted_count += 1
+                log(f"OCR結果削除中: {deleted_count}/{total_blobs}")
             except Exception as e:
-                print(f"Warning: Failed to delete {blob.name}: {e}")
+                log(f"警告: 削除に失敗 {blob.name}: {e}")
     
     def _save_outputs(
         self,
         pdf_path: str,
         extracted_text: List[Tuple[int, str]],
-        output_format: str
+        output_format: str,
+        progress_callback: Optional[Callable[[str], None]] = None
     ) -> Dict[str, str]:
         """
         Save OCR results to files.
@@ -293,10 +362,18 @@ class OCRProcessor:
             pdf_path: Original PDF path
             extracted_text: List of (page_number, text) tuples
             output_format: Output format (txt/md/both)
+            progress_callback: Callback function for progress updates
             
         Returns:
             Dictionary with output file paths
         """
+        def log(message: str):
+            """Log message to callback or print."""
+            if progress_callback:
+                progress_callback(message)
+            else:
+                print(message)
+        
         # Use the same directory as the input PDF
         pdf_path_obj = Path(pdf_path)
         output_dir = pdf_path_obj.parent
@@ -314,7 +391,7 @@ class OCRProcessor:
                         f.write("\n\n")
                     f.write(text)
             output_files["txt"] = str(txt_path)
-            print(f"Saved text output: {txt_path}")
+            log(f"Saved text output: {txt_path}")
             
         # Save as markdown
         if output_format in ["md", "both"]:
@@ -328,6 +405,6 @@ class OCRProcessor:
                     else:
                         f.write(text)
             output_files["md"] = str(md_path)
-            print(f"Saved markdown output: {md_path}")
+            log(f"Saved markdown output: {md_path}")
             
         return output_files

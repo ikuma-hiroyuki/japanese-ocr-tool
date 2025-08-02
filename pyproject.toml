@@ -1,11 +1,19 @@
 [project]
 name = "japanese-ocr-tool"
 version = "0.1.0"
-description = "Add your description here"
+description = "Google Cloud Vision APIを使用した日本語PDF OCRツール（CLI・GUI対応）"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "google-cloud-vision>=3.4.0",
     "google-cloud-storage>=2.10.0",
     "python-dotenv>=1.0.0",
+    "PyQt6>=6.4.0",
 ]
+
+[project.scripts]
+japanese-ocr = "main:main"
+japanese-ocr-gui = "gui:main"
+
+[project.gui-scripts]
+japanese-ocr-gui = "gui:main"
