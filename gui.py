@@ -131,11 +131,25 @@ class OCRMainWindow(QMainWindow):
         self.processor: Optional[OCRProcessor] = None
         self.worker: Optional[OCRWorker] = None
 
-        # Load environment variables
-        load_dotenv()
+        # Initialize config manager
+        from core.config_manager import ConfigManager
+        self.config_manager = ConfigManager()
+
+        # Load environment variables from config
+        self._load_config_to_env()
 
         self._init_ui()
         self._check_environment()
+
+    def _load_config_to_env(self):
+        """Load configuration to environment variables."""
+        api_key = self.config_manager.get_api_key()
+        bucket = self.config_manager.get_gcs_bucket()
+        
+        if api_key:
+            os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = api_key
+        if bucket:
+            os.environ["GCS_BUCKET_NAME"] = bucket
 
     def _init_ui(self):
         """Initialize user interface."""
@@ -236,42 +250,40 @@ class OCRMainWindow(QMainWindow):
 
     def _check_environment(self):
         """Check environment configuration."""
-        errors = []
-
-        # Check Google credentials
-        creds_path = os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
-        if not creds_path:
-            errors.append("GOOGLE_APPLICATION_CREDENTIALSが設定されていません")
-        elif not os.path.exists(creds_path):
-            errors.append(f"認証ファイルが存在しません: {creds_path}")
-
-        # Check bucket name
-        bucket = os.getenv("GCS_BUCKET_NAME")
-        if not bucket:
-            errors.append("GCS_BUCKET_NAMEが設定されていません")
-
-        if errors:
-            self._show_environment_dialog(errors)
+        # Check if credentials are configured using config manager
+        if not self.config_manager.has_credentials():
+            # Show API settings dialog instead of error dialog
+            self._show_settings()
         else:
             # Initialize processor
             try:
+                api_key = self.config_manager.get_api_key()
+                bucket = self.config_manager.get_gcs_bucket()
+                
+                # Set environment variables for current session
+                if api_key:
+                    os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = api_key
+                if bucket:
+                    os.environ["GCS_BUCKET_NAME"] = bucket
+                
                 self.processor = OCRProcessor(bucket)
             except Exception as e:
                 QMessageBox.critical(
                     self,
                     "初期化エラー",
-                    f"OCRプロセッサーの初期化に失敗しました:\n{e}"
+                    f"OCRプロセッサーの初期化に失敗しました:\n{e}\n\nAPI設定を確認してください。"
                 )
+                self._show_settings()
 
     def _show_environment_dialog(self, errors: list):
         """
-        Show environment setup dialog.
+        Show environment setup dialog (deprecated - use _show_settings instead).
 
         Args:
             errors: List of error messages
         """
-        dialog = EnvironmentDialog(self, errors)
-        dialog.exec()
+        # Redirect to API settings dialog
+        self._show_settings()
 
     def _on_file_selected(self, file_path: Path):
         """
@@ -307,11 +319,25 @@ class OCRMainWindow(QMainWindow):
 
     def _on_settings_saved(self):
         """Handle settings saved - reinitialize processor."""
-        # Reload environment variables
-        load_dotenv(override=True)
+        # Reload configuration from config manager
+        self._load_config_to_env()
 
         # Re-check environment and reinitialize processor
-        self._check_environment()
+        try:
+            bucket = self.config_manager.get_gcs_bucket()
+            if bucket:
+                self.processor = OCRProcessor(bucket)
+                QMessageBox.information(
+                    self,
+                    "設定完了",
+                    "API設定が正常に保存され、OCRプロセッサーが初期化されました。"
+                )
+        except Exception as e:
+            QMessageBox.critical(
+                self,
+                "初期化エラー",
+                f"OCRプロセッサーの初期化に失敗しました:\n{e}"
+            )
 
     def _start_processing(self):
         """Start OCR processing."""

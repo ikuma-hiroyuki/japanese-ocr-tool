@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "japanese-ocr-tool"
 version = "0.1.0"
@@ -9,7 +13,12 @@ dependencies = [
     "google-cloud-storage>=2.10.0",
     "python-dotenv>=1.0.0",
     "PyQt6>=6.4.0",
+    "pyinstaller>=5.0.0",
 ]
+
+[tool.setuptools.packages.find]
+include = ["core*", "gui_components*"]
+exclude = ["pdf*", "resources*"]
 
 [project.scripts]
 japanese-ocr = "main:main"

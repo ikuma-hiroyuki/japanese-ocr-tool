@@ -1,17 +1,31 @@
 # Japanese OCR Tool
 
-Google Cloud Vision APIを使用した日本語PDF OCRツール
+Google Cloud Vision APIを使用した日本語PDF OCRツール（CLI・GUI対応）
 
 ## 概要
 
-このツールは、Google Cloud Vision APIを使用してPDFファイルから日本語テキストを抽出します。縦書き・横書きの両方に対応し、結果をテキストファイルまたはMarkdown形式で出力できます。
+このツールは、Google Cloud Vision APIを使用してPDFファイルから日本語テキストを抽出します。縦書き・横書きの両方に対応し、結果をテキストファイルまたはMarkdown形式で出力できます。コマンドライン（CLI）とグラフィカルユーザーインターフェース（GUI）の両方に対応しています。
+
+## 機能
+
+- 📄 PDFファイルからの日本語テキスト抽出
+- 📝 縦書き・横書き文書の両方に対応
+- 🖥️ GUI・CLIの両方に対応
+- 📊 Markdown・テキスト形式での出力
+- 🎯 特定ページ範囲の処理
+- 🧪 テストモード（最初の3ページのみ）
+- ☁️ Google Cloud Vision APIの高精度OCR
 
 ## セットアップ
 
 ### 1. 依存関係のインストール
 
 ```bash
+# 開発インストール（推奨）
 pip install -e .
+
+# または通常のインストール
+pip install .
 ```
 
 ### 2. Google Cloud設定
@@ -60,17 +74,33 @@ GCS_BUCKET_NAME=your-bucket-name
 
 ## 使用方法
 
-### 基本的な使用
+### GUI モード（推奨）
+
+```bash
+python main.py --gui
+```
+
+または引数なしで実行した場合、ガイダンスが表示されます：
+
+```bash
+python main.py
+```
+
+GUIモードでは、直感的なインターフェースでPDFファイルを選択し、各種設定を行えます。
+
+### CLI モード
+
+#### 基本的な使用
 
 ```bash
 python main.py documents/sample.pdf
 ```
 
-### オプション
+#### オプション
 
 - `-O`, `--orientation`: テキストの向き
-  - `horizontal` または `h`: 横書き（デフォルト）
-  - `vertical` または `v`: 縦書き
+  - `horizontal` または `h`: 横書き
+  - `vertical` または `v`: 縦書き（デフォルト）
 
 - `--output-format`: 出力形式
   - `txt`: テキストファイルのみ
@@ -86,7 +116,7 @@ python main.py documents/sample.pdf
 
 - `--test-mode`: テストモード（最初の3ページのみ処理）
 
-### 使用例
+#### 使用例
 
 ```bash
 # 縦書き文書をMarkdown形式で出力（短縮形）

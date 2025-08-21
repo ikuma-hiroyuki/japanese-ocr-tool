@@ -11,7 +11,7 @@ from PyQt6.QtGui import QFont, QDragEnterEvent, QDropEvent
 
 
 class SettingsDialog(QDialog):
-    """Dialog for configuring .env settings."""
+    """Dialog for configuring API settings."""
 
     # Signal emitted when settings are saved
     settings_saved = pyqtSignal()
@@ -24,46 +24,28 @@ class SettingsDialog(QDialog):
             parent: Parent widget
         """
         super().__init__(parent)
-        self.setWindowTitle("環境設定")
+        self.setWindowTitle("API設定")
         self.setModal(True)
-        self.resize(600, 400)
+        self.resize(600, 500)
+
+        # Import here to avoid circular imports
+        from core.config_manager import ConfigManager
+        self.config_manager = ConfigManager()
 
         self._load_current_settings()
         self._create_widgets()
 
     def _load_current_settings(self):
-        """Load current settings from .env file."""
-        # Try to load from .env file first
-        project_root = Path(__file__).parent.parent
-        env_file = project_root / ".env"
-
-        self.creds_path = ""
-        self.bucket_name = ""
-
-        if env_file.exists():
-            try:
-                with open(env_file, "r", encoding="utf-8") as f:
-                    for line in f:
-                        line = line.strip()
-                        if line.startswith("GOOGLE_APPLICATION_CREDENTIALS="):
-                            self.creds_path = line.split("=", 1)[1]
-                        elif line.startswith("GCS_BUCKET_NAME="):
-                            self.bucket_name = line.split("=", 1)[1]
-            except Exception:
-                pass
-
-        # Fall back to environment variables if .env didn't have values
-        if not self.creds_path:
-            self.creds_path = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "")
-        if not self.bucket_name:
-            self.bucket_name = os.getenv("GCS_BUCKET_NAME", "")
+        """Load current settings from config manager."""
+        self.creds_path = self.config_manager.get_api_key() or ""
+        self.bucket_name = self.config_manager.get_gcs_bucket() or ""
 
     def _create_widgets(self):
         """Create dialog widgets."""
         layout = QVBoxLayout(self)
 
         # Title
-        title = QLabel("Google Cloud設定")
+        title = QLabel("API設定")
         title_font = QFont()
         title_font.setPointSize(14)
         title_font.setBold(True)
@@ -141,12 +123,22 @@ class SettingsDialog(QDialog):
 
         settings_layout.addRow("認証キーファイル:", creds_widget)
 
-        # GCS bucket name (no masking needed)
+        # GCS bucket name
         self.bucket_edit = QLineEdit(self.bucket_name)
         self.bucket_edit.setPlaceholderText("your-bucket-name")
         settings_layout.addRow("GCSバケット名:", self.bucket_edit)
 
         layout.addWidget(settings_group)
+
+        # Status info
+        status_group = QGroupBox("設定状況")
+        status_layout = QVBoxLayout(status_group)
+        
+        self.status_label = QLabel()
+        self._update_status()
+        status_layout.addWidget(self.status_label)
+        
+        layout.addWidget(status_group)
 
         # Help section
         help_group = QGroupBox("セットアップ手順")
@@ -181,6 +173,10 @@ class SettingsDialog(QDialog):
         self.test_btn.clicked.connect(self._test_connection)
         button_layout.addWidget(self.test_btn)
 
+        clear_btn = QPushButton("設定をクリア")
+        clear_btn.clicked.connect(self._clear_settings)
+        button_layout.addWidget(clear_btn)
+
         button_layout.addStretch()
 
         cancel_btn = QPushButton("キャンセル")
@@ -206,6 +202,17 @@ class SettingsDialog(QDialog):
         button_layout.addWidget(save_btn)
 
         layout.addLayout(button_layout)
+
+    def _update_status(self):
+        """Update configuration status display."""
+        has_creds = self.config_manager.has_credentials()
+        
+        if has_creds:
+            self.status_label.setText("✅ API設定が完了しています")
+            self.status_label.setStyleSheet("color: green; font-weight: bold;")
+        else:
+            self.status_label.setText("❌ API設定が必要です")
+            self.status_label.setStyleSheet("color: red; font-weight: bold;")
 
     def _browse_credentials(self):
         """Browse for credentials JSON file."""
@@ -324,8 +331,25 @@ class SettingsDialog(QDialog):
                 f"Google Cloud接続テストに失敗しました:\n\n{str(e)}\n\n設定を確認してください。"
             )
 
+    def _clear_settings(self):
+        """Clear stored settings."""
+        reply = QMessageBox.question(
+            self,
+            "設定をクリア",
+            "保存されたAPI設定をすべてクリアしますか？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        
+        if reply == QMessageBox.StandardButton.Yes:
+            self.config_manager.clear_credentials()
+            self.creds_edit.clear()
+            self.bucket_edit.clear()
+            self._update_status()
+            QMessageBox.information(self, "完了", "設定がクリアされました。")
+
     def _save_settings(self):
-        """Save settings to .env file."""
+        """Save settings using config manager."""
         creds_path = self.creds_edit.text().strip()
         bucket_name = self.bucket_edit.text().strip()
 
@@ -345,29 +369,31 @@ class SettingsDialog(QDialog):
             )
             return
 
-        # Get project root directory
-        project_root = Path(__file__).parent.parent
-        env_file = project_root / ".env"
-
         try:
-            # Write .env file
-            with open(env_file, "w", encoding="utf-8") as f:
-                f.write(f"GOOGLE_APPLICATION_CREDENTIALS={creds_path}\n")
-                f.write(f"GCS_BUCKET_NAME={bucket_name}\n")
-
-            # Update current environment
-            os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = creds_path
-            os.environ["GCS_BUCKET_NAME"] = bucket_name
-
-            QMessageBox.information(
-                self,
-                "保存完了",
-                f"設定が保存されました:\n{env_file}\n\nアプリケーションが再起動されます。"
-            )
-
-            # Emit signal and close
-            self.settings_saved.emit()
-            self.accept()
+            # Save using config manager
+            api_key_saved = self.config_manager.set_api_key(creds_path)
+            bucket_saved = self.config_manager.set_gcs_bucket(bucket_name)
+            
+            if api_key_saved and bucket_saved:
+                QMessageBox.information(
+                    self,
+                    "保存完了",
+                    "設定が保存されました。"
+                )
+                
+                # Update environment variables for current session
+                os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = creds_path
+                os.environ["GCS_BUCKET_NAME"] = bucket_name
+                
+                # Emit signal and close
+                self.settings_saved.emit()
+                self.accept()
+            else:
+                QMessageBox.warning(
+                    self,
+                    "警告",
+                    "設定の保存に失敗しました。"
+                )
 
         except Exception as e:
             QMessageBox.critical(
